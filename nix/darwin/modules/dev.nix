@@ -74,9 +74,18 @@ in
     inputs.rust-overlay.overlays.default
   ];
 
+  # No CC/CXX here: on macOS `cc` and `c++` already are Apple's clang, so they
+  # added nothing for cc-rs or cmake, and xcodebuild reads every environment
+  # variable as a build setting. A bare `CC=clang` stops it matching the
+  # toolchain's libclang, and it then builds C and Objective-C with explicit
+  # modules quietly turned off, so a local build no longer behaves like the
+  # one Xcode, EAS, or anyone else runs.
+  #
+  # LANG because nothing else sets a locale for shells started outside
+  # Terminal.app (nix-darwin, agents, launchd), and CocoaPods refuses to run
+  # `pod install` without a UTF-8 one (Unicode normalisation error).
   environment.variables = {
-    CC = lib.mkDefault "clang";
-    CXX = lib.mkDefault "clang++";
+    LANG = lib.mkDefault "en_US.UTF-8";
     MACOSX_DEPLOYMENT_TARGET = lib.mkDefault "14";
   };
 
