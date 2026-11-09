@@ -9,8 +9,6 @@ HA_TOKEN="${HA_TOKEN:-/run/secrets/home_assistant_token}"
 
 mkdir -p "$STAGING"
 NOW=$(date +%Y%m%d-%H%M%S)
-LOG="/var/log/backup.log"
-exec > "$LOG" 2>&1
 
 echo "[$NOW] === Starting backup ==="
 
@@ -100,9 +98,18 @@ for vol in infra_grafana infra_traefik_letsencrypt \
 done
 
 # ─── Init restic if first run ───────────────────────
-if ! restic -r "$RESTIC_REPO" snapshots 2>/dev/null 1>&2; then
+# Exit code 10 means the repository does not exist. Any other failure
+# (auth, network, storage cap) must abort with restic's own error visible,
+# not be mistaken for "needs init".
+echo "Checking restic repository..."
+rc=0
+restic -r "$RESTIC_REPO" --no-lock cat config > /dev/null || rc=$?
+if [ "$rc" -eq 10 ]; then
   echo "Initialising restic repository..."
   restic -r "$RESTIC_REPO" init
+elif [ "$rc" -ne 0 ]; then
+  echo "restic repository check failed (exit $rc), aborting"
+  exit "$rc"
 fi
 
 # ─── Run restic ─────────────────────────────────────

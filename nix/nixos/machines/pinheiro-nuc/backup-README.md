@@ -1,49 +1,44 @@
 # Backup
 
 A systemd service `backup-pinheiro` runs nightly at 02:30 and backs up all Docker
-services to Google Drive using restic + rclone.
+services to Backblaze B2 (bucket `pinheiro-backup`) using restic.
+
+If the run fails, `notify-failure@` sends an ntfy alert with the last log lines.
+Full output is in the journal:
+
+```sh
+journalctl -u backup-pinheiro -n 100
+```
 
 ## Setup
 
-You just need to fill in three secrets:
+Secrets live in sops:
 
 ```sh
 sops nix/nixos/machines/pinheiro-nuc/secrets.yaml
 ```
 
-Add these keys with their values:
-
 | Key | Value |
 |-----|-------|
 | `restic_password` | A strong password for the restic repository |
 | `home_assistant_token` | A long-lived access token from HA: Settings → System → Long-Lived Access Tokens |
-| `rclone_config` | An rclone config file with a `gdrive` remote configured for Google Drive |
+| `b2_key_id` | Backblaze B2 application key ID |
+| `b2_application_key` | Backblaze B2 application key |
 
-### Getting the rclone config
-
-On a machine where you can run the Google Drive OAuth flow (your laptop, not the server):
-
-```sh
-rclone config
-# Create a new remote named "gdrive" with Google Drive scope
-# After it's configured, the config is at ~/.config/rclone/rclone.conf
-# Copy the entire file content and paste it as the sops value for rclone_config
-```
-
-Then deploy the Nix config. That's it — everything else is automated.
+The script initialises the restic repository on first run if it doesn't exist.
 
 ## What's backed up
 
-See `default.nix` → `systemd.services.backup-pinheiro` for the full list.
+See `scripts/backup.sh` for the full list.
 
 ## Restore
 
 ```sh
-sudo RESTIC_PASSWORD_FILE=/run/secrets/restic_password \
-    RCLONE_CONFIG=/run/secrets/rclone_config \
-    restic -r rclone:gdrive:pinheiro-backup snapshots
-
-sudo RESTIC_PASSWORD_FILE=/run/secrets/restic_password \
-    RCLONE_CONFIG=/run/secrets/rclone_config \
-    restic -r rclone:gdrive:pinheiro-backup restore latest --target /tmp/restore
+sudo bash -c '
+  export RESTIC_PASSWORD_FILE=/run/secrets/restic_password
+  export B2_ACCOUNT_ID=$(cat /run/secrets/b2_key_id)
+  export B2_ACCOUNT_KEY=$(cat /run/secrets/b2_application_key)
+  restic -r b2:pinheiro-backup: snapshots
+  restic -r b2:pinheiro-backup: restore latest --target /tmp/restore
+'
 ```

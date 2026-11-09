@@ -158,12 +158,27 @@ in
     ];
   };
 
-  # Backup: native app backups + restic to Google Drive via rclone
+  # ntfy alert for any unit that lists it in onFailure. %i is the failed unit.
+  systemd.services."notify-failure@" = {
+    description = "Send ntfy alert for failed unit %i";
+    serviceConfig.Type = "oneshot";
+    scriptArgs = "%i";
+    script = ''
+      unit="$1"
+      logs=$(journalctl -u "$unit" -n 15 --no-pager -o cat || true)
+      ${ntfyAlertCommand} "$unit failed on pinheiro-nuc\n\n$logs"
+    '';
+  };
+
+  systemd.services.zfs-scrub.onFailure = [ "notify-failure@%n.service" ];
+
+  # Backup: native app backups + restic to Backblaze B2
 
   systemd.services.backup-pinheiro = {
     description = "Nightly backup of all Docker services";
     after = [ "docker.service" ];
     wants = [ "docker.service" ];
+    onFailure = [ "notify-failure@%n.service" ];
     path = [ config.virtualisation.docker.package pkgs.bash pkgs.curl pkgs.sqlite pkgs.restic pkgs.gzip ];
     script = ''
       export RESTIC_PASSWORD_FILE=${config.sops.secrets.restic_password.path}

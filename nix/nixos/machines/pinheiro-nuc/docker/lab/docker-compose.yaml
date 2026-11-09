@@ -60,17 +60,17 @@ services:
     volumes:
       - moobeldaja_wordpress:/var/www/html
 
-  minecraft:
-    image: itzg/minecraft-server
-    restart: unless-stopped
-    pull_policy: always
-    ports:
-      - "25565:25565"
-    environment:
-      EULA: true
-      TZ: Europe/Lisbon
-    volumes:
-      - minecraft_data:/data
+  # minecraft:
+  #   image: itzg/minecraft-server
+  #   restart: unless-stopped
+  #   pull_policy: always
+  #   ports:
+  #     - "25565:25565"
+  #   environment:
+  #     EULA: true
+  #     TZ: Europe/Lisbon
+  #   volumes:
+  #     - minecraft_data:/data
   
   cors-proxy:
     image: redocly/cors-anywhere
