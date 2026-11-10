@@ -129,7 +129,7 @@ fi
 echo "Running restic backup..."
 restic -r "$RESTIC_REPO" backup "$STAGING" \
   --tag "pinheiro" --tag "nightly" --verbose \
-  --limit-upload 500 --stuck-request-timeout 5m
+  --limit-upload 12000 --stuck-request-timeout 5m  # KiB/s, ~100 Mbit/s
 
 echo "[$(date +%Y%m%d-%H%M%S)] === Backup complete ==="
 echo "Staging size: $(du -sh $STAGING | cut -f1)"
