@@ -88,10 +88,9 @@ fi
 # ─── Docker volume data dirs (configs) ──────────────
 echo "Backing up config volumes..."
 mkdir -p "$STAGING/volumes"
-for vol in infra_grafana infra_traefik_letsencrypt \
+for vol in infra_traefik_letsencrypt \
             automation_mosquitto_data automation_nodered_data \
-            tedflix_transmission_config otel-lgtm-data infra_otel_lgtm \
-            lab_moobeldaja_wordpress; do
+            tedflix_transmission_config lab_moobeldaja_wordpress; do
   volpath="/var/lib/docker/volumes/$vol/_data"
   if [ -d "$volpath" ]; then
     mkdir -p "$STAGING/volumes/$vol"
@@ -99,6 +98,17 @@ for vol in infra_grafana infra_traefik_letsencrypt \
     echo "  $vol: $(du -sh $volpath | cut -f1)"
   fi
 done
+
+# ─── Grafana (UI-made dashboards/settings only) ─────
+# The rest of otel-lgtm-data is telemetry (Prometheus, Loki, Pyroscope) and
+# Grafana plugins, which aren't worth restoring.
+grafana_db="/var/lib/docker/volumes/otel-lgtm-data/_data/grafana/data/grafana.db"
+if [ -f "$grafana_db" ]; then
+  echo "Backing up Grafana database..."
+  mkdir -p "$STAGING/grafana"
+  sqlite3 "$grafana_db" ".backup $STAGING/grafana/grafana.db" 2>/dev/null || true
+  echo "  Grafana: $(du -sh $STAGING/grafana | cut -f1)"
+fi
 
 # ─── Init restic if first run ───────────────────────
 # Exit code 10 means the repository does not exist. Any other failure
