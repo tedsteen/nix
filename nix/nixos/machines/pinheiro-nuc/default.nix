@@ -10,8 +10,8 @@ let
     daikin_onecta = hacs.fetchGitHub {
       owner = "jwillemsen";
       repo = "daikin_onecta";
-      rev = "v4.6.19";
-      hash = "sha256-8VEURHJk3A449Y0HeUF+1cSsXlfZJHFFK3cg2Ero/Ec=";
+      rev = "v5.0.4";
+      hash = "sha256-etmL4VEXmTgntrqR3tT5PcyBs6aS5DrRgeASy4Nl7F0=";
     };
     ar_smart_ir = hacs.fetchGitHub {
       owner = "marsh4200";
@@ -21,21 +21,21 @@ let
     };
     solax_modbus = hacs.fetchGitHub {
       owner = "wills106";
-      repo = "homsassistant-solax-modbus";
-      rev = "2026.09.2";
-      hash = "sha256-WxSzlcnwQ32qN1azPKjcfDaPTP1Vpfmc8FbF9XEK9kk=";
+      repo = "homeassistant-solax-modbus";
+      rev = "2026.11.03";
+      hash = "sha256-ktHhCm1LF0YGxKYYLzHas4dJYBhNCIrLqzyuEUtlM1M=";
     };
     sugar_valley_neopool = hacs.fetchGitHub {
       owner = "alexdelprete";
       repo = "ha-sugar-valley-neopool";
-      rev = "v2.1.2";
-      hash = "sha256-sPfGNzCUbopTzcq6oAWli9tAkFHgjXuVyLuttR2fZnI=";
+      rev = "v2.2.0";
+      hash = "sha256-f0sQBS7VRAtzD4v7bMWNPu0Ts7qnir4yk9carvePZo0=";
     };
     ha_mcp_tools = hacs.fetchGitHub {
       owner = "homeassistant-ai";
       repo = "ha-mcp";
-      rev = "v8.4.3";
-      hash = "sha256-VrgMLYi8ZBoAflEqM37pP0V8/ud0/OF3bK6OVPWSrbE=";
+      rev = "v9.1.2";
+      hash = "sha256-4pRveRmD8oOQiBbxdY3XUlZtJJaxePJ3PgtV7dG5Bv4=";
     };
   };
 in
@@ -179,6 +179,11 @@ in
     after = [ "docker.service" ];
     wants = [ "docker.service" ];
     onFailure = [ "notify-failure@%n.service" ];
+    # A deploy during the nightly run must not kill the upload halfway.
+    restartIfChanged = false;
+    # The unit has no $HOME, so without this restic runs with no cache and
+    # re-downloads the repository index from B2 every night.
+    environment.RESTIC_CACHE_DIR = "/var/cache/restic";
     path = [ config.virtualisation.docker.package pkgs.bash pkgs.curl pkgs.sqlite pkgs.restic pkgs.gzip ];
     script = ''
       export RESTIC_PASSWORD_FILE=${config.sops.secrets.restic_password.path}
@@ -189,6 +194,7 @@ in
     '';
     serviceConfig = {
       Type = "oneshot";
+      CacheDirectory = "restic";
     };
   };
 

@@ -8,6 +8,9 @@ export B2_ACCOUNT_KEY="${B2_ACCOUNT_KEY:-}"
 HA_TOKEN="${HA_TOKEN:-/run/secrets/home_assistant_token}"
 
 mkdir -p "$STAGING"
+# Start from an empty staging dir. A failed run never reaches the cleanup at
+# the end, and copying into leftovers keeps files the apps have since deleted.
+rm -rf "${STAGING:?}"/*
 NOW=$(date +%Y%m%d-%H%M%S)
 
 echo "[$NOW] === Starting backup ==="

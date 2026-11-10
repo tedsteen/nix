@@ -2,7 +2,7 @@
 
 let
   cfg = config.services.observabilityStack;
-  lgtmImage = "grafana/otel-lgtm:0.29.0";
+  lgtmImage = "grafana/otel-lgtm:0.40.0";
   pinPrometheus = ''
     def pin($ds):
       walk(
@@ -31,8 +31,8 @@ let
     (fetchDashboard {
       name = "node-exporter-full";
       id = 1860;
-      revision = 45;
-      hash = "sha256-GExrdAnzBtp1Ul13cvcZRbEM6iOtFrXXjEaY6g6lGYY=";
+      revision = 46;
+      hash = "sha256-5Y3cXcU11MkB+U2pZIvD49Wue2946Y4YW86LKJlhzqM=";
       transform = pinPrometheus + ''
         def scopejob($q):
           .templating.list |= map(
@@ -50,8 +50,8 @@ let
     (fetchDashboard {
       name = "docker-monitoring";
       id = 15798;
-      revision = 13;
-      hash = "sha256-Lt2X+HTANLKX76gzYUlG6i4DScCDmi7e6RMnPeBsKnw=";
+      revision = 16;
+      hash = "sha256-GvajW+2F6SvaVySaq8N9DsinoMMFzL8ly0SB4IcDoBs=";
       transform = pinPrometheus + ''
         def variable_query($name; $q):
           .templating.list |= map(
