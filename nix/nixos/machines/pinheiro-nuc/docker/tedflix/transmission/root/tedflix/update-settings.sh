@@ -12,6 +12,10 @@ echo "  DOWNLOAD_DIR='$DOWNLOAD_DIR'"
 
 mkdir -p "$DOWNLOAD_DIR"
 
+# speed-limit-down is in kB/s (1 kB = 1000 bytes): 25000 kB/s = 200 Mbit/s,
+# about two thirds of the ~300 Mbit/s WAN downlink. Uncapped downloads saturate the
+# downlink and starve remote Plex streams.
+
 cat <<EOF > "$TMP_FILE"
 {
     "alt-speed-enabled": false,
@@ -63,7 +67,8 @@ cat <<EOF > "$TMP_FILE"
     "script-torrent-done-filename": "",
     "script-torrent-done-seeding-enabled": false,
     "seed-queue-enabled": false,
-    "speed-limit-down-enabled": false,
+    "speed-limit-down": 25000,
+    "speed-limit-down-enabled": true,
     "speed-limit-up-enabled": false,
     "start-added-torrents": true,
     "tcp-enabled": true,
