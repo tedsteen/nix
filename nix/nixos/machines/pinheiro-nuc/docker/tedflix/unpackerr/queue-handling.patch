@@ -1,0 +1,44 @@
+--- a/pkg/unpackerr/handlers.go
++++ b/pkg/unpackerr/handlers.go
+@@ -110,7 +110,7 @@
+ 			u.notifyQueueLocked()
+ 		}
+ 
+-		u.Printf("[%s] Status: %s (%v, elapsed: %v) %s", data.Label(), name, data.Status.Desc(),
++		u.Debugf("[%s] Status: %s (%v, elapsed: %v) %s", data.Label(), name, data.Status.Desc(),
+ 			now.Sub(data.Updated).Round(time.Second), data.XProg)
+ 	}
+ }
+@@ -151,10 +151,10 @@
+ 	files := xtractr.FindCompressedFiles(xtractr.Filter{Path: item.Path})
+ 	if len(files) == 0 {
+ 		if _, err := os.Stat(item.Path); err != nil {
+-			u.Printf("[%s] Completed item still waiting: %s, no extractable files found at: %s (stat err: %v)",
++			u.Debugf("[%s] Completed item still waiting: %s, no extractable files found at: %s (stat err: %v)",
+ 				item.Label(), name, item.Path, err)
+ 		} else {
+-			u.Printf("[%s] Completed item still waiting: %s, no extractable files found at: %s (%s Activity Queue status: %v)",
++			u.Debugf("[%s] Completed item still waiting: %s, no extractable files found at: %s (%s Activity Queue status: %v)",
+ 				item.Label(), name, item.Path, item.Label(), item.IDs["reason"])
+ 		}
+ 
+@@ -330,7 +330,7 @@
+ 			u.Printf("[%s] Retries exhausted (%d/%d), giving up: %v",
+ 				item.Label(), item.Retries, u.maxRetries(), name)
+ 		case (item.Status == EXTRACTED || item.Status == EXTRACTING || item.Status == QUEUED) &&
+-			elapsed >= staleItemTimeout:
++			elapsed >= staleItemTimeout && !u.haveQitem(name, item.App):
+ 			// Safety net: items stuck at intermediate states for too long are cleaned up
+ 			// to prevent unbounded map growth (e.g. Starr app never imports the item).
+ 			u.updateQueueStatus(&newStatus{Name: name, Status: DELETED, Resp: item.Resp}, now, true)
+--- a/pkg/unpackerr/starrpoll.go
++++ b/pkg/unpackerr/starrpoll.go
+@@ -119,7 +119,7 @@
+ 	u.saveQueueMetrics(total, start, app, cfg.URL, label, nil)
+ 
+ 	if !u.Activity || total > 0 {
+-		u.Printf("[%s] Updated: %d Items Queued, %d Retrieved", label, total, retrieved)
++		u.Debugf("[%s] Updated: %d Items Queued, %d Retrieved", label, total, retrieved)
+ 	}
+ }
+ 

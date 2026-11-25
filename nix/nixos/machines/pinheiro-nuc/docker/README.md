@@ -7,6 +7,8 @@ dcs-automation ps     # Runs `docker compose ps` for the automation stack
 dcs-tedflix down      # Stops and removes the tedflix stack
 ```
 
+The tedflix stack needs the media pool, so `docker-stack-tedflix.service` starts and stops it together with `/mnt/mediapool` (`requiredMounts` in the host config). Its containers also refuse to start when the pool isn't mounted. After fixing a missing pool, mounting it starts the stack again.
+
 ## Declarative boundary
 Nix owns the stack definitions copied into `/etc/docker-stacks`, the per-stack environment files, the SOPS-backed secrets referenced by Compose, and the `dcs-*` aliases.
 
@@ -29,5 +31,7 @@ Query it on `pinheiro-nuc` with:
 ```bash
 upsc eaton-3s@localhost
 ```
+
+Power cuts, power returning, low battery and a lost UPS connection are sent to ntfy.
 
 NUT shuts the host down through systemd when the UPS reports low battery. The configured low-battery threshold is 25%, with a short final delay so shutdown starts promptly.

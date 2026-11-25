@@ -1,6 +1,12 @@
-{ inputs, config, pkgs, ... }:
+{ inputs, config, lib, pkgs, ... }:
 let
   ntfyAlertCommand = "/run/current-system/sw/bin/ntfy-alert";
+  # upsmon runs this as the unprivileged nutmon user, with the event text as $1.
+  upsNotify = pkgs.writeShellScript "ups-notify" ''
+    export NTFY_TOPIC_FILE=${config.sops.secrets.ntfy_topic_nutmon.path}
+    charge=$(${pkgs.nut}/bin/upsc eaton-3s@localhost battery.charge 2>/dev/null || echo "?")
+    exec ${ntfyAlertCommand} "pinheiro-nuc: $1 (battery $charge%)"
+  '';
   upsMonitorPasswordFile = "${pkgs.writeText "upsmon-password" "pinheiro-upsmon\n"}";
 
   # ─── HACS components (fetched declaratively) ─────────────────────────
@@ -144,7 +150,19 @@ in
         user = "upsmon";
         type = "primary";
       };
-      settings.FINALDELAY = 5;
+      settings = {
+        FINALDELAY = 5;
+        NOTIFYCMD = "${upsNotify}";
+        NOTIFYFLAG = map (event: [ event "SYSLOG+WALL+EXEC" ]) [
+          "ONBATT"
+          "ONLINE"
+          "LOWBATT"
+          "FSD"
+          "SHUTDOWN"
+          "REPLBATT"
+          "NOCOMM"
+        ];
+      };
     };
   };
 
@@ -170,6 +188,7 @@ in
     '';
   };
 
+  systemd.services.docker-stack-tedflix.onFailure = [ "notify-failure@%n.service" ];
   systemd.services.zfs-scrub.onFailure = [ "notify-failure@%n.service" ];
 
   # Backup: native app backups + restic to Backblaze B2
@@ -223,6 +242,7 @@ in
 
       tedflix = {
         path = ./docker/tedflix;
+        requiredMounts = [ "/mnt/mediapool" ];
         env = {
           TEDFLIX_PATH = "/mnt/mediapool/tedflix";
           WIREGUARD_CONFIG = "/run/secrets/infra_wireguard_config";
@@ -247,9 +267,12 @@ in
       docker events --filter 'event=health_status' --format '{{.Actor.Attributes.name}}|{{.Action}}' | \
         while IFS='|' read -r name action; do
           case "$action" in
-            *unhealthy*) ${ntfyAlertCommand} "Docker container unhealthy on pinheiro-nuc: $name" ;;
-            *healthy*)   ${ntfyAlertCommand} "Docker container healthy again on pinheiro-nuc: $name" ;;
+            *unhealthy*) message="Docker container unhealthy on pinheiro-nuc: $name" ;;
+            *healthy*)   message="Docker container healthy again on pinheiro-nuc: $name" ;;
+            *)           continue ;;
           esac
+          # A lost alert must not take the monitor down with it.
+          ${ntfyAlertCommand} "$message" || echo "could not send alert: $message" >&2
         done
     '';
   };
@@ -266,6 +289,12 @@ in
         mode = "0440";
         owner = "ted";
         group = "docker";
+      };
+      # Same topic, readable by upsmon's unprivileged user (see upsNotify).
+      ntfy_topic_nutmon = {
+        key = "ntfy_topic";
+        mode = "0400";
+        owner = "nutmon";
       };
       moobeldaja_db_password = {
         mode = "0440";
@@ -321,8 +350,9 @@ in
     (pkgs.writeShellScriptBin "ntfy-alert" ''
       #!/bin/sh
       set -euo pipefail
-      topic=$(<${config.sops.secrets.ntfy_topic.path})
-      ${pkgs.curl}/bin/curl -sS -d "$(printf '%b' "$1")" "https://ntfy.sh/$topic" > /dev/null
+      topic=$(<"''${NTFY_TOPIC_FILE:-${config.sops.secrets.ntfy_topic.path}}")
+      # Keeps retrying for about four minutes (exponential backoff).
+      ${pkgs.curl}/bin/curl -sS --fail --max-time 15 --retry 8 --retry-all-errors -d "$(printf '%b' "$1")" "https://ntfy.sh/$topic" > /dev/null
     '')
     # smartd-specific wrapper that picks up $SMARTD_MESSAGE.
     (pkgs.writeShellScriptBin "ntfy-smartd" ''
@@ -340,10 +370,60 @@ in
       options =
         "-a " +                                 # Monitor everything.
         "-d sat " +                             # SAT layer.
-        "-s (S/../../7/02|L/../01-07/1/01) " +  # Short: Sun @ 02:00. Long: first Monday of the month @ 01:00.
+        # Short: Sun @ 02:00. Long: first Monday of the month @ 01:00. The fields are regexes.
+        "-s (S/../../7/02|L/../0[1-7]/1/01) " +
         "-m <nomail> " +                        # Dummy mail target, still required by smartd.
         "-M exec /run/current-system/sw/bin/ntfy-smartd";
-    }) (builtins.genList (x: x) 5);
+    }) (builtins.genList (x: x) 5)
+    ++ [
+      {
+        # System SSD.
+        device = "/dev/disk/by-id/ata-NGFF_2280_512GB_SSD_20240904104281";
+        options =
+          "-a " +
+          "-s (S/../../7/02|L/../0[1-7]/1/01) " +
+          "-m <nomail> " +
+          "-M exec /run/current-system/sw/bin/ntfy-smartd";
+      }
+    ];
+  };
+
+  # Shares the whole filesystem to guests as root, e.g.
+  # smb://guest:guest@nuc.pinheiro.s3n.io/everything (unknown users become guest).
+  services.samba = {
+    enable = true;
+    openFirewall = true;
+    winbindd.enable = false;
+    settings = {
+      global = {
+        "server role" = "standalone server";
+        "map to guest" = "Bad User";
+        # The module bans root by default, which would break "force user" below.
+        "invalid users" = lib.mkForce [ ];
+        "server min protocol" = "SMB2_10";
+        "load printers" = "no";
+        "disable spoolss" = "yes";
+        "vfs objects" = "catia fruit streams_xattr";
+        "fruit:time machine" = "yes";
+        "fruit:delete_empty_adfiles" = "yes";
+        "fruit:veto_appledouble" = "no";
+        "fruit:wipe_intentionally_left_blank_rfork" = "yes";
+      };
+      Everything = {
+        path = "/";
+        browseable = "yes";
+        "read only" = "no";
+        "guest ok" = "yes";
+        "force user" = "root";
+        "force group" = "root";
+        "create mask" = "0664";
+        "force create mode" = "0664";
+        "directory mask" = "0775";
+        "force directory mode" = "0775";
+        "veto files" = "/.apdisk/.DS_Store/.TemporaryItems/.Trashes/desktop.ini/ehthumbs.db/Network Trash Folder/Temporary Items/Thumbs.db/";
+        "delete veto files" = "yes";
+      };
+    };
   };
 
   # ZFS support for the media pool.
@@ -351,6 +431,9 @@ in
     kernelModules = [ "zfs" ];
     supportedFilesystems = [ "zfs" ];
     zfs.forceImportRoot = false;
+    # Cap the ARC at 6 GiB. The default is all RAM minus 1 GiB, which pushes the
+    # containers into swap.
+    kernelParams = [ "zfs.zfs_arc_max=${toString (6 * 1024 * 1024 * 1024)}" ];
   };
 
   networking.hostId = "1f666b7f";

@@ -1,3 +1,6 @@
+# create_host_path: false on the media mounts makes containers refuse to start when the
+# pool isn't mounted, instead of writing to the system SSD. The docker-stack-tedflix
+# systemd unit starts the stack once the pool is there.
 services:
   prowlarr:
     image: lscr.io/linuxserver/prowlarr:latest
@@ -72,7 +75,11 @@ services:
       TZ: Europe/Lisbon
     volumes:
       - radarr_config:/config
-      - ${TEDFLIX_PATH}:/media
+      - type: bind
+        source: ${TEDFLIX_PATH}
+        target: /media
+        bind:
+          create_host_path: false
 
   bazarr:
     image: lscr.io/linuxserver/bazarr:latest
@@ -89,8 +96,16 @@ services:
       TZ: Europe/Lisbon
     volumes:
       - bazarr_config:/config
-      - ${TEDFLIX_PATH}/movies:/movies
-      - ${TEDFLIX_PATH}/tv:/tv
+      - type: bind
+        source: ${TEDFLIX_PATH}/movies
+        target: /movies
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${TEDFLIX_PATH}/tv
+        target: /tv
+        bind:
+          create_host_path: false
 
   sonarr:
     image: linuxserver/sonarr:latest
@@ -106,7 +121,11 @@ services:
       TZ: Europe/Lisbon
     volumes:
       - sonarr_config:/config
-      - ${TEDFLIX_PATH}:/media
+      - type: bind
+        source: ${TEDFLIX_PATH}
+        target: /media
+        bind:
+          create_host_path: false
 
   transmission:
     build: transmission
@@ -133,13 +152,16 @@ services:
       TZ: Europe/Lisbon
     volumes:
       - transmission_config:/config
-      - ${TEDFLIX_PATH}:/media
+      - type: bind
+        source: ${TEDFLIX_PATH}
+        target: /media
+        bind:
+          create_host_path: false
       - ${WIREGUARD_CONFIG}:/etc/wireguard/wg0.conf:ro
 
   unpackerr:
-    image: ghcr.io/unpackerr/unpackerr:latest
+    build: unpackerr
     restart: unless-stopped
-    pull_policy: always
     user: "1000:100"
     depends_on:
       - sonarr
@@ -147,6 +169,11 @@ services:
       - transmission
     environment:
       UN_LOG_FILE: /media/downloads/unpackerr.log
+      UN_LOG_QUEUES: 1h
+      # When Transmission times out, Sonarr/Radarr report an empty queue and everything
+      # looks imported. Wait long enough for that to pass before deleting extracted files.
+      UN_SONARR_0_DELETE_DELAY: 1h
+      UN_RADARR_0_DELETE_DELAY: 1h
       UN_SONARR_0_URL: http://sonarr:8989
       UN_SONARR_0_API_KEY: be2ed6d5c3204e29bd844a5571a41615
       UN_SONARR_0_PATHS_0: /media/downloads
@@ -154,7 +181,11 @@ services:
       UN_RADARR_0_API_KEY: da60ccab217c4015997d62af67cd41fd
       UN_RADARR_0_PATHS_0: /media/downloads
     volumes:
-      - ${TEDFLIX_PATH}:/media
+      - type: bind
+        source: ${TEDFLIX_PATH}
+        target: /media
+        bind:
+          create_host_path: false
 
   plex:
     image: plexinc/pms-docker:public
@@ -182,7 +213,12 @@ services:
       - infra_traefik
     volumes:
       - plex_config:/config
-      - ${TEDFLIX_PATH}:/media:ro
+      - type: bind
+        source: ${TEDFLIX_PATH}
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
     devices:
       - "/dev/dri:/dev/dri"
 

@@ -72,22 +72,6 @@ services:
   #   volumes:
   #     - minecraft_data:/data
   
-  cors-proxy:
-    image: redocly/cors-anywhere
-    restart: unless-stopped
-    pull_policy: always
-    stop_signal: SIGKILL
-    stop_grace_period: 0s
-    ports:
-      - "18083:8080"
-    labels:
-      - 'traefik.enable=true'
-      - 'traefik.http.routers.sites_cors_proxy.rule=Host(`cors-proxy.s3n.io`)'
-      - 'traefik.http.routers.sites_cors_proxy.entrypoints=web_public_secure'
-      - 'traefik.http.services.sites_cors_proxy.loadbalancer.server.port=8080'
-    networks:
-      - infra_traefik
-  
   whoami:
     image: "traefik/whoami"
     restart: unless-stopped
