@@ -28,8 +28,8 @@ let
     solax_modbus = hacs.fetchGitHub {
       owner = "wills106";
       repo = "homeassistant-solax-modbus";
-      rev = "2026.11.03";
-      hash = "sha256-ktHhCm1LF0YGxKYYLzHas4dJYBhNCIrLqzyuEUtlM1M=";
+      rev = "2026.11.04";
+      hash = "sha256-sHT8h/vOTD/Y730An/3OpfWB8ZghZ/78F528IZodTUI=";
     };
     sugar_valley_neopool = hacs.fetchGitHub {
       owner = "alexdelprete";
@@ -40,8 +40,8 @@ let
     ha_mcp_tools = hacs.fetchGitHub {
       owner = "homeassistant-ai";
       repo = "ha-mcp";
-      rev = "v9.1.2";
-      hash = "sha256-4pRveRmD8oOQiBbxdY3XUlZtJJaxePJ3PgtV7dG5Bv4=";
+      rev = "v9.2.0";
+      hash = "sha256-evbBkkNoVHHjAH7l65XHHXTSOM68sqmwp6GV4FU3leo=";
     };
   };
 in

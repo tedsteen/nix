@@ -16,13 +16,15 @@ services:
       - screentime_data:/data
 
   moobeldaja-db:
-    image: mariadb:11.8.9
+    image: mariadb:12.3.3
     restart: unless-stopped
     environment:
       MARIADB_DATABASE: wordpress
       MARIADB_USER: wordpress
       MARIADB_PASSWORD_FILE: /run/secrets/moobeldaja_db_password
       MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      # Upgrades the system tables when the image version is bumped.
+      MARIADB_AUTO_UPGRADE: "1"
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       start_period: 10s
@@ -35,7 +37,7 @@ services:
       - moobeldaja_db:/var/lib/mysql
 
   moobeldaja:
-    image: wordpress:7.1.4-php8.3-apache
+    image: wordpress:7.1.5-php8.3-apache
     restart: unless-stopped
     depends_on:
       moobeldaja-db:

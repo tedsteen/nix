@@ -2,7 +2,7 @@
 
 let
   cfg = config.services.observabilityStack;
-  lgtmImage = "grafana/otel-lgtm:0.40.0";
+  lgtmImage = "grafana/otel-lgtm:0.41.1";
   pinPrometheus = ''
     def pin($ds):
       walk(
