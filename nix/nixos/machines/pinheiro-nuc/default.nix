@@ -152,6 +152,8 @@ in
       };
       settings = {
         FINALDELAY = 5;
+        # Repeat "UPS is unavailable" hourly, not every 5 minutes.
+        NOCOMMWARNTIME = 3600;
         NOTIFYCMD = "${upsNotify}";
         NOTIFYFLAG = map (event: [ event "SYSLOG+WALL+EXEC" ]) [
           "ONBATT"
@@ -174,6 +176,52 @@ in
       ./docker/infra/grafana/dashboards/pool-neopool.json
       ./docker/infra/grafana/dashboards/solax-inverter.json
     ];
+  };
+
+  # After a power cut the UPS can take a while to show up on USB, so keep
+  # retrying instead of failing once at boot.
+  systemd.services.upsdrv = {
+    startLimitIntervalSec = 0;
+    serviceConfig = {
+      Restart = "on-failure";
+      RestartSec = "60s";
+    };
+  };
+
+  # Says the machine is back, why it went down, and whether the UPS is monitored.
+  # upsmon does not send ONLINE when it starts, so nothing else reports this.
+  systemd.services.boot-notify = {
+    description = "Send ntfy alert when pinheiro-nuc boots";
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" "upsd.service" "upsdrv.service" ];
+    restartIfChanged = false;
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      reason="unknown reason"
+      if journalctl -b -1 -t upsmon -q --no-pager -o cat | grep -q "automatic power-fail shutdown"; then
+        reason="UPS power-fail shutdown"
+      elif journalctl -b -1 -q --no-pager -o cat -n 200 | grep -q "Reached target System Shutdown\|Reached target System Reboot"; then
+        reason="clean shutdown/reboot"
+      else
+        reason="crash or hard power loss"
+      fi
+
+      ups="not reachable (check USB)"
+      for _ in $(seq 12); do
+        if status=$(${pkgs.nut}/bin/upsc eaton-3s@localhost ups.status 2>/dev/null); then
+          charge=$(${pkgs.nut}/bin/upsc eaton-3s@localhost battery.charge 2>/dev/null || echo "?")
+          ups="$status, battery $charge%"
+          break
+        fi
+        sleep 5
+      done
+
+      ${ntfyAlertCommand} "pinheiro-nuc booted after $reason\nUPS: $ups"
+    '';
   };
 
   # ntfy alert for any unit that lists it in onFailure. %i is the failed unit.
