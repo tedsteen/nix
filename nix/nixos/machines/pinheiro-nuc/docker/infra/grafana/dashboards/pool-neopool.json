@@ -1246,7 +1246,8 @@
     {
       "type": "stat",
       "id": 18,
-      "title": "Water flow",
+      "title": "Flow alarm",
+      "description": "NeoPool's flow alarms for the hydrolysis cell and the pH module. There is no live water-flow sensor entity.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1269,13 +1270,13 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "NO FLOW",
-                  "color": "red",
+                  "text": "OK",
+                  "color": "green",
                   "index": 0
                 },
                 "1": {
-                  "text": "FLOW",
-                  "color": "green",
+                  "text": "NO FLOW",
+                  "color": "red",
                   "index": 1
                 }
               }
@@ -1314,7 +1315,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "hass_binary_sensor_state{entity=\"binary_sensor.neopool_water_flow\"}",
+          "expr": "max(hass_binary_sensor_state{entity=~\"binary_sensor.neopool_(hydrolysis|ph)_flow_alarm\"})",
           "range": true,
           "refId": "A"
         }

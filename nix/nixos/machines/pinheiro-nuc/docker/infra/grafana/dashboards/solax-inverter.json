@@ -1222,7 +1222,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "hass_sensor_frequency_hz{entity=\"sensor.solax_inverter_inverter_frequency\"}",
+          "expr": "hass_sensor_unit_hz{entity=\"sensor.solax_inverter_inverter_frequency\"} or hass_sensor_frequency_hz{entity=\"sensor.solax_inverter_inverter_frequency\"}",
           "range": true,
           "refId": "D",
           "legendFormat": "Frequency"

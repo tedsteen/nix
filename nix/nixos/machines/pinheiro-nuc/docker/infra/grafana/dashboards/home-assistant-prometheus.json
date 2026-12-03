@@ -1629,7 +1629,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "hass_climate_current_temperature_celsius{entity=\"climate.shellyblutrv_f844773a3beb\"}",
+          "expr": "hass_climate_current_temperature_celsius{entity=\"climate.master_bedroom_master_bedroom_radiator\"}",
           "range": true,
           "refId": "A",
           "legendFormat": "Master Bedroom"
@@ -1640,7 +1640,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "hass_climate_current_temperature_celsius{entity=\"climate.shellyblutrv_286847fc9eb7\"}",
+          "expr": "hass_climate_current_temperature_celsius{entity=\"climate.office_office_radiator\"}",
           "range": true,
           "refId": "B",
           "legendFormat": "Office"
@@ -1651,7 +1651,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "hass_climate_current_temperature_celsius{entity=\"climate.shellyblutrv_f8447725c5a4\"}",
+          "expr": "hass_climate_current_temperature_celsius{entity=\"climate.bedroom_corridor_bedroom_corridor_radiator\"}",
           "range": true,
           "refId": "C",
           "legendFormat": "Bedroom Corridor"
@@ -1662,7 +1662,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "hass_climate_current_temperature_celsius{entity=\"climate.shellyblutrv_f844771db67a\"}",
+          "expr": "hass_climate_current_temperature_celsius{entity=\"climate.kids_room_kids_room_radiator\"}",
           "range": true,
           "refId": "D",
           "legendFormat": "Kids Room"
@@ -1673,7 +1673,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "hass_climate_current_temperature_celsius{entity=\"climate.shellyblutrv_f844773718c5\"}",
+          "expr": "hass_climate_current_temperature_celsius{entity=\"climate.guestroom_guestroom_radiator\"}",
           "range": true,
           "refId": "E",
           "legendFormat": "Guest Bedroom"
