@@ -219,6 +219,92 @@ in
       };
       zfs.address = "127.0.0.1:${toString config.services.prometheus.exporters.zfs.port}";
     };
+    # Only what nothing else reports already: upsmon covers UPS events, smartd
+    # SMART failures and pending sectors, ZED pool faults, notify-failure@ the
+    # backup/tedflix/scrub units, and docker-health-monitor the containers.
+    alerting = {
+      enable = true;
+      ntfyTopicFile = config.sops.secrets.ntfy_topic.path;
+      rules = {
+        cpu-hot = {
+          title = "CPU running hot";
+          # Averaged, so short bursts don't count. It throttles at about 95 °C.
+          expr = ''avg_over_time(node_hwmon_temp_celsius{chip="platform_coretemp_0", sensor="temp1"}[30m])'';
+          threshold = 88;
+          "for" = "30m";
+          summary = ''CPU averaged {{ printf "%.0f" $values.A.Value }} °C over the last 30 minutes. It throttles at about 95 °C: check the fan and dust.'';
+        };
+        disk-hot = {
+          title = "Disk running hot";
+          expr = ''max by (device) (smartctl_device_temperature{temperature_type="current"})'';
+          threshold = 50;
+          "for" = "15m";
+          summary = ''{{ $labels.device }} is at {{ printf "%.0f" $values.A.Value }} °C. Check the DAS fan and airflow.'';
+        };
+        disk-errors-growing = {
+          title = "Disk error counter went up";
+          # smartd only alerts once these cross the vendor threshold; this
+          # catches the first new reallocated or uncorrectable sector.
+          expr = ''max by (device, attribute_name) (delta(smartctl_device_attribute{attribute_name=~"Reallocated_Sector_Ct|Reallocated_Event_Count|Offline_Uncorrectable|Reported_Uncorrect|Command_Timeout|UDMA_CRC_Error_Count", attribute_value_type="raw"}[1d]))'';
+          threshold = 0;
+          "for" = "0s";
+          summary = ''{{ $labels.attribute_name }} on {{ $labels.device }} went up by {{ printf "%.0f" $values.A.Value }} in the last day.'';
+        };
+        zfs-pool-full = {
+          title = "ZFS pool filling up";
+          expr = "max by (pool) (zfs_pool_allocated_bytes / zfs_pool_size_bytes)";
+          threshold = 0.85;
+          "for" = "1h";
+          summary = ''{{ $labels.pool }} is {{ humanizePercentage $values.A.Value }} full.'';
+        };
+        root-disk-full = {
+          title = "System disk filling up";
+          expr = ''1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}'';
+          threshold = 0.85;
+          "for" = "1h";
+          summary = ''The system SSD (/) is {{ humanizePercentage $values.A.Value }} full. Docker images and logs are the usual cause.'';
+        };
+        backup-stale = {
+          title = "No recent backup";
+          expr = "(time() - backup_last_snapshot_timestamp_seconds) / 3600";
+          threshold = 36;
+          "for" = "0s";
+          summary = ''The last restic snapshot to B2 was {{ printf "%.0f" $values.A.Value }} hours ago. The nightly run is at 02:30.'';
+        };
+        failed-units = {
+          title = "systemd unit failed";
+          # Units with their own onFailure ntfy hook are left out.
+          expr = ''node_systemd_unit_state{state="failed", name!~"backup-pinheiro.service|docker-stack-tedflix.service|zfs-scrub.service|notify-failure@.*"} == 1'';
+          threshold = 0;
+          "for" = "5m";
+          summary = "{{ $labels.name }} is in the failed state.";
+        };
+        internet-down = {
+          title = "Internet down";
+          expr = ''max(probe_success{probe!="dns"})'';
+          op = "lt";
+          threshold = 1;
+          "for" = "3m";
+          summary = "No TCP connection to 1.1.1.1 or 9.9.9.9. (This only gets through once the connection is back.)";
+        };
+        dns-failing = {
+          title = "DNS lookups failing";
+          expr = ''max(probe_success{probe="dns"})'';
+          op = "lt";
+          threshold = 1;
+          "for" = "5m";
+          summary = "The system resolver (Tailscale MagicDNS) can't resolve ntfy.sh, so other alerts can't be sent either.";
+        };
+        exporter-down = {
+          title = "Metrics exporter down";
+          expr = ''up{job=~"integrations/(node_exporter|cadvisor|smartctl|nut|zfs)"}'';
+          op = "lt";
+          threshold = 1;
+          "for" = "15m";
+          summary = "Prometheus can't scrape {{ $labels.job }}, so its dashboards and alerts are blind.";
+        };
+      };
+    };
     connectivityProbes = {
       enable = true;
       # The system resolver (Tailscale MagicDNS), and the name ntfy alerts need.

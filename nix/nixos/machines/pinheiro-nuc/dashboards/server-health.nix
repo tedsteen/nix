@@ -49,7 +49,7 @@ let
     };
   };
 
-  timeseries = { title, targets, x, y, w ? 12, h ? 8, unit ? "none", min ? null, max ? null, overrides ? [ ], description ? "", stack ? false, steps ? null }: {
+  timeseries = { title, targets, x, y, w ? 12, h ? 8, unit ? "none", min ? null, max ? null, overrides ? [ ], description ? "", stack ? false, steps ? null, interpolation ? "linear", noValue ? null, fill ? 10 }: {
     type = "timeseries";
     inherit title description;
     datasource = ds;
@@ -59,12 +59,14 @@ let
       defaults = {
         inherit unit min max;
         color.mode = "palette-classic";
+      } // (if noValue == null then { } else { inherit noValue; }) // {
         thresholds = if steps == null then greenOnly else thresholds steps;
         custom = {
           drawStyle = "line";
           lineWidth = 1;
-          fillOpacity = if stack then 60 else 10;
+          fillOpacity = if stack then 60 else fill;
           showPoints = "never";
+          lineInterpolation = interpolation;
           spanNulls = false;
           stacking = { mode = if stack then "normal" else "none"; group = "A"; };
           thresholdsStyle.mode = if steps == null then "off" else "line";
@@ -113,6 +115,9 @@ let
         "6" = { text = "SUSPENDED"; color = "red"; index = 6; };
       }; }
   ];
+
+  smartErrorAttrs = "Reallocated_Sector_Ct|Reallocated_Event_Count|Current_Pending_Sector|Offline_Uncorrectable|Reported_Uncorrect|UDMA_CRC_Error_Count|Command_Timeout";
+  smartErrors = ''smartctl_device_attribute{attribute_name=~"${smartErrorAttrs}", attribute_value_type="raw"}'';
 
   cpuTemp = ''node_hwmon_temp_celsius{chip="platform_coretemp_0", sensor="temp1"}'';
   allDiskTemps = diskName ''smartctl_device_temperature{temperature_type="current"}'';
@@ -184,7 +189,7 @@ let
     type = "table";
     title = "Failed systemd units";
     datasource = ds;
-    gridPos = { x = 12; y = 65; w = 12; h = 7; };
+    gridPos = { x = 12; y = 73; w = 12; h = 7; };
     targets = [ (target { instant = true; format = "table"; expr = ''node_systemd_unit_state{state="failed"} == 1''; }) ];
     transformations = [
       { id = "organize"; options = { includeByName = { name = true; }; renameByName = { name = "Unit"; }; }; }
@@ -260,15 +265,22 @@ let
             description = "Spread between the hottest and coolest disk. A growing spread points at a blocked slot or a failing fan.";
             steps = [ { color = "green"; } { color = "orange"; value = 8; } { color = "red"; value = 12; } ]; })
     smartTable
+    (timeseries { title = "SMART error counters over time"; x = 0; y = 35; w = 12; min = 0; interpolation = "stepAfter";
+      description = "Reallocated, pending and uncorrectable sectors, CRC errors and command timeouts. Only counters that are above zero somewhere in the time range are drawn, so an empty panel is good news.";
+      noValue = "No error counters above zero";
+      targets = [ { expr = diskName "${smartErrors} and on (device, attribute_name) (max_over_time(${smartErrors}[$__range] @ end()) > 0)"; legend = "{{disk}}: {{attribute_name}}"; } ]; })
+    (timeseries { title = "SMART attribute per disk: $smart_attribute"; x = 12; y = 35; w = 12; fill = 0;
+      description = "Pick any SMART attribute (raw value) in the dropdown at the top. Seagate packs extra data into some raw values (Raw_Read_Error_Rate, Seek_Error_Rate, Head_Flying_Hours), so those look huge and aren't error counts.";
+      targets = [ { expr = diskName ''smartctl_device_attribute{attribute_name="$smart_attribute", attribute_value_type="raw"}''; legend = "{{disk}}"; } ]; })
 
     # ── ZFS ─────────────────────────────────────────────────────────────
-    (row { title = "ZFS"; y = 35; })
-    (timeseries { title = "Pool usage"; x = 0; y = 36; w = 12; unit = "bytes"; min = 0;
+    (row { title = "ZFS"; y = 43; })
+    (timeseries { title = "Pool usage"; x = 0; y = 44; w = 12; unit = "bytes"; min = 0;
       targets = [
         { expr = "zfs_pool_allocated_bytes"; legend = "{{pool}} used"; ref = "A"; }
         { expr = "zfs_pool_size_bytes"; legend = "{{pool}} size"; ref = "B"; }
       ]; })
-    (timeseries { title = "ARC size and hit rate"; x = 12; y = 36; w = 12; unit = "bytes"; min = 0;
+    (timeseries { title = "ARC size and hit rate"; x = 12; y = 44; w = 12; unit = "bytes"; min = 0;
       targets = [
         { expr = "node_zfs_arc_size"; legend = "ARC size"; ref = "A"; }
         { expr = "rate(node_zfs_arc_hits[$__rate_interval]) / (rate(node_zfs_arc_hits[$__rate_interval]) + rate(node_zfs_arc_misses[$__rate_interval]))"; legend = "Hit rate"; ref = "B"; }
@@ -276,8 +288,8 @@ let
       overrides = [ (rightAxis "Hit rate" "percentunit") ]; })
 
     # ── UPS ─────────────────────────────────────────────────────────────
-    (row { title = "UPS and power"; y = 44; })
-    (timeseries { title = "Battery"; x = 0; y = 45; w = 8; unit = "percent"; min = 0;
+    (row { title = "UPS and power"; y = 52; })
+    (timeseries { title = "Battery"; x = 0; y = 53; w = 8; unit = "percent"; min = 0;
       targets = [
         { expr = "network_ups_tools_battery_charge"; legend = "Charge"; ref = "A"; }
         { expr = "network_ups_tools_battery_runtime"; legend = "Runtime"; ref = "B"; }
@@ -286,7 +298,7 @@ let
         (rightAxis "Runtime" "s")
         { matcher = { id = "byName"; options = "Charge"; }; properties = [ { id = "max"; value = 100; } ]; }
       ]; })
-    (timeseries { title = "Power drawn through the UPS"; x = 8; y = 45; w = 8; unit = "watt"; min = 0;
+    (timeseries { title = "Power drawn through the UPS"; x = 8; y = 53; w = 8; unit = "watt"; min = 0;
       description = "Everything plugged into the UPS (NUC, DAS, and anything else on it).";
       targets = [
         { expr = "network_ups_tools_ups_realpower"; legend = "UPS output"; ref = "A"; }
@@ -296,7 +308,7 @@ let
       type = "state-timeline";
       title = "UPS status";
       datasource = ds;
-      gridPos = { x = 16; y = 45; w = 8; h = 8; };
+      gridPos = { x = 16; y = 53; w = 8; h = 8; };
       targets = [ (target { expr = ''network_ups_tools_ups_status{flag=~"OL|OB|LB|CHRG|DISCHRG|FSD"}''; legend = "{{flag}}"; }) ];
       fieldConfig = {
         defaults = {
@@ -313,28 +325,28 @@ let
     }
 
     # ── Backups ─────────────────────────────────────────────────────────
-    (row { title = "Backups"; y = 53; })
-    (stat { title = "Last run"; expr = "backup_last_exit_code"; x = 0; y = 54; w = 6;
+    (row { title = "Backups"; y = 61; })
+    (stat { title = "Last run"; expr = "backup_last_exit_code"; x = 0; y = 62; w = 6;
             mappings = [
               { type = "value"; options."0" = { text = "Succeeded"; color = "green"; index = 0; }; }
               { type = "range"; options = { from = 1; to = 255; result = { text = "Failed"; color = "red"; index = 1; }; }; }
             ];
             steps = [ { color = "transparent"; } ];
             noValue = "No run recorded yet"; })
-    (stat { title = "Failed steps in last run"; expr = "backup_last_failed_steps"; x = 6; y = 54; w = 6;
+    (stat { title = "Failed steps in last run"; expr = "backup_last_failed_steps"; x = 6; y = 62; w = 6;
             steps = [ { color = "transparent"; } { color = "green"; value = 0; } { color = "red"; value = 1; } ]; noValue = "No run recorded yet"; })
-    (stat { title = "Last run took"; expr = "backup_last_duration_seconds"; x = 12; y = 54; w = 6; unit = "s"; noValue = "No run recorded yet"; colorMode = "none"; })
-    (stat { title = "Added to B2 last run"; expr = "backup_last_data_added_bytes"; x = 18; y = 54; w = 6; unit = "bytes"; noValue = "No run recorded yet"; colorMode = "none";
+    (stat { title = "Last run took"; expr = "backup_last_duration_seconds"; x = 12; y = 62; w = 6; unit = "s"; noValue = "No run recorded yet"; colorMode = "none"; })
+    (stat { title = "Added to B2 last run"; expr = "backup_last_data_added_bytes"; x = 18; y = 62; w = 6; unit = "bytes"; noValue = "No run recorded yet"; colorMode = "none";
             description = "New data in the snapshot before restic's compression."; })
-    (timeseries { title = "Backup size per night"; x = 0; y = 58; w = 24; h = 6; unit = "bytes"; min = 0;
+    (timeseries { title = "Backup size per night"; x = 0; y = 66; w = 24; h = 6; unit = "bytes"; min = 0;
       targets = [
         { expr = "backup_last_processed_bytes"; legend = "Backed up (read)"; ref = "A"; }
         { expr = "backup_last_data_added_bytes"; legend = "New data added"; ref = "B"; }
       ]; })
 
     # ── Network & services ──────────────────────────────────────────────
-    (row { title = "Connectivity and services"; y = 64; })
-    (timeseries { title = "Probe latency"; x = 0; y = 65; w = 12; h = 7; unit = "s"; min = 0;
+    (row { title = "Connectivity and services"; y = 72; })
+    (timeseries { title = "Probe latency"; x = 0; y = 73; w = 12; h = 7; unit = "s"; min = 0;
       description = "TCP connects to public resolvers, and a DNS lookup through the system resolver. A gap means the probe failed.";
       targets = [ { expr = "probe_duration_seconds and probe_success == 1"; legend = "{{probe}} ({{target}})"; } ]; })
     failedUnitsTable
@@ -352,7 +364,24 @@ pkgs.writeText "server-health.json" (builtins.toJSON {
   time = { from = "now-7d"; to = "now"; };
   timezone = "browser";
   graphTooltip = 1;
-  templating.list = [ ];
+  templating.list = [
+    {
+      type = "query";
+      name = "smart_attribute";
+      label = "SMART attribute";
+      datasource = ds;
+      definition = ''label_values(smartctl_device_attribute{attribute_value_type="raw"}, attribute_name)'';
+      query = {
+        query = ''label_values(smartctl_device_attribute{attribute_value_type="raw"}, attribute_name)'';
+        refId = "PrometheusVariableQueryEditor-VariableQuery";
+      };
+      refresh = 1;
+      sort = 1;
+      multi = false;
+      includeAll = false;
+      current = { text = "Reallocated_Sector_Ct"; value = "Reallocated_Sector_Ct"; };
+    }
+  ];
   annotations.list = [ ];
   inherit panels;
 })

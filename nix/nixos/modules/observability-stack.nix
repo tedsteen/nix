@@ -231,6 +231,118 @@ let
       forward_to      = [otelcol.receiver.prometheus.local.receiver]
     }
   '';
+  # ── Alerting ─────────────────────────────────────────────────────────
+  # Grafana file provisioning: rules (from cfg.alerting.rules) plus an ntfy
+  # contact point. The contact point holds the topic, which is a secret, so it
+  # is written at container start into alertingDir instead of the Nix store.
+  alerting = cfg.alerting;
+  alertingDir = "/run/observability-alerting";
+  alertRule = uid: rule: {
+    inherit uid;
+    inherit (rule) title;
+    condition = "C";
+    data = [
+      {
+        refId = "A";
+        datasourceUid = "prometheus";
+        relativeTimeRange = { from = 600; to = 0; };
+        model = {
+          refId = "A";
+          inherit (rule) expr;
+          instant = true;
+          range = false;
+          datasource = { type = "prometheus"; uid = "prometheus"; };
+        };
+      }
+      {
+        refId = "C";
+        datasourceUid = "__expr__";
+        model = {
+          refId = "C";
+          type = "threshold";
+          expression = "A";
+          conditions = [ { evaluator = { type = rule.op; params = [ rule.threshold ]; }; } ];
+          datasource = { type = "__expr__"; uid = "__expr__"; };
+        };
+      }
+    ];
+    "for" = rule."for";
+    noDataState = rule.noDataState;
+    execErrState = "Error";
+    annotations.summary = rule.summary;
+    labels.severity = rule.severity;
+    isPaused = false;
+  };
+  alertRulesFile = pkgs.writeText "alert-rules.json" (builtins.toJSON {
+    apiVersion = 1;
+    groups = [
+      {
+        orgId = 1;
+        name = config.networking.hostName;
+        folder = "Alerts";
+        interval = "1m";
+        rules = lib.mapAttrsToList alertRule alerting.rules;
+      }
+    ];
+  });
+  # ntfy renders title and message from Grafana's webhook JSON (?tpl=1). The
+  # braces are URL-encoded so Grafana doesn't treat them as its own template.
+  ntfyQuery = "?tpl=1&t=%7B%7B.title%7D%7D&m=%7B%7B.message%7D%7D";
+  contactPointsTemplate = pkgs.writeText "contact-points.json" (builtins.toJSON {
+    apiVersion = 1;
+    templates = [
+      {
+        orgId = 1;
+        name = "ntfy";
+        template = ''
+          {{ define "ntfy.title" }}{{ if eq .Status "firing" }}ALERT{{ else }}RESOLVED{{ end }} ${config.networking.hostName}: {{ .CommonLabels.alertname }}{{ end }}
+          {{ define "ntfy.message" }}{{ range .Alerts }}{{ if eq .Status "resolved" }}Resolved: {{ end }}{{ .Annotations.summary }}
+          {{ end }}{{ end }}
+        '';
+      }
+    ];
+    contactPoints = [
+      {
+        orgId = 1;
+        name = "ntfy";
+        receivers = [
+          {
+            uid = "ntfy";
+            type = "webhook";
+            disableResolveMessage = false;
+            settings = {
+              url = "@NTFY_URL@";
+              httpMethod = "POST";
+              title = ''{{ template "ntfy.title" . }}'';
+              message = ''{{ template "ntfy.message" . }}'';
+            };
+          }
+        ];
+      }
+    ];
+    policies = [
+      {
+        orgId = 1;
+        receiver = "ntfy";
+        group_by = [ "alertname" ];
+        group_wait = "30s";
+        group_interval = "5m";
+        repeat_interval = alerting.repeatInterval;
+      }
+    ];
+  });
+  writeAlertingConfig = pkgs.writeShellScript "observability-alerting-config" ''
+    set -euo pipefail
+    install -d -m 0700 ${alertingDir}
+    install -m 0600 ${alertRulesFile} ${alertingDir}/alert-rules.json
+    topic=$(<${lib.escapeShellArg alerting.ntfyTopicFile})
+    ${pkgs.jq}/bin/jq --arg url "${alerting.ntfyServer}/$topic${ntfyQuery}" \
+      '.contactPoints[0].receivers[0].settings.url = $url' \
+      ${contactPointsTemplate} > ${alertingDir}/contact-points.json.tmp
+    chmod 0600 ${alertingDir}/contact-points.json.tmp
+    mv ${alertingDir}/contact-points.json.tmp ${alertingDir}/contact-points.json
+  '';
+
   homeAssistantScrape = lib.optionalString cfg.homeAssistant.enable ''
     prometheus.scrape "home_assistant" {
       targets = [
@@ -338,6 +450,57 @@ in
       };
     };
 
+    alerting = {
+      enable = lib.mkEnableOption "Grafana alert rules that notify through ntfy";
+      ntfyTopicFile = lib.mkOption {
+        type = lib.types.str;
+        description = "Run-time path of a file holding the ntfy topic (a secret, kept out of the Nix store).";
+      };
+      ntfyServer = lib.mkOption {
+        type = lib.types.str;
+        default = "https://ntfy.sh";
+      };
+      repeatInterval = lib.mkOption {
+        type = lib.types.str;
+        default = "24h";
+        description = "How often a still-firing alert is sent again.";
+      };
+      rules = lib.mkOption {
+        description = ''
+          Alert rules, keyed by uid. Each is a PromQL instant query compared
+          against a threshold. Every series returned is its own alert, so its
+          labels can be used in the summary ({{ $labels.x }}), as can the value
+          ({{ $values.A.Value }}).
+        '';
+        default = { };
+        type = lib.types.attrsOf (lib.types.submodule {
+          options = {
+            title = lib.mkOption { type = lib.types.str; };
+            expr = lib.mkOption { type = lib.types.str; };
+            op = lib.mkOption {
+              type = lib.types.enum [ "gt" "lt" ];
+              default = "gt";
+            };
+            threshold = lib.mkOption { type = lib.types.number; };
+            "for" = lib.mkOption {
+              type = lib.types.str;
+              default = "5m";
+              description = "How long the condition must hold before the alert fires.";
+            };
+            summary = lib.mkOption { type = lib.types.str; };
+            noDataState = lib.mkOption {
+              type = lib.types.enum [ "OK" "NoData" "Alerting" ];
+              default = "OK";
+            };
+            severity = lib.mkOption {
+              type = lib.types.str;
+              default = "warning";
+            };
+          };
+        });
+      };
+    };
+
     extraDashboardPaths = lib.mkOption {
       type = lib.types.listOf lib.types.path;
       default = [ ];
@@ -395,9 +558,13 @@ in
           "${dashboardsDir}:/otel-lgtm/observability-dashboards:ro"
           "${dashboardProvider}:/otel-lgtm/grafana/conf/provisioning/dashboards/observability.yaml:ro"
           "${homeDashboard}:/otel-lgtm/observability-home/home.json:ro"
-        ];
+        ] ++ lib.optional alerting.enable
+          "${alertingDir}:/otel-lgtm/grafana/conf/provisioning/alerting:ro";
       };
     };
+
+    systemd.services.docker-otel-lgtm.preStart = lib.mkIf alerting.enable
+      (lib.mkBefore "${writeAlertingConfig}");
 
     services.alloy = {
       enable = true;
