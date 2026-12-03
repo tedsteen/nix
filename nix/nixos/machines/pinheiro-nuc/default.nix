@@ -8,6 +8,8 @@ let
     exec ${ntfyAlertCommand} "pinheiro-nuc: $1 (battery $charge%)"
   '';
   upsMonitorPasswordFile = "${pkgs.writeText "upsmon-password" "pinheiro-upsmon\n"}";
+  dasDiskById = i: "/dev/disk/by-id/usb-ST18000N_T001-3NF101_2024051400025-0:${toString i}";
+  systemSsdById = "/dev/disk/by-id/ata-NGFF_2280_512GB_SSD_20240904104281";
 
   # ─── HACS components (fetched declaratively) ─────────────────────────
   hacs = import ./docker/automation/home-assistant/custom-components.nix { inherit pkgs; lib = pkgs.lib; };
@@ -168,10 +170,63 @@ in
     };
   };
 
+  # Exporters for the observability stack. All listen on loopback only.
+  services.prometheus.exporters = {
+    # SMART data (temperatures, error counters, power-on hours). The DAS disks
+    # sit behind a USB bridge, so they need the SAT type, and the bridge can't
+    # report standby, so skip the power-mode check (these disks never spin down).
+    smartctl = {
+      enable = true;
+      listenAddress = "127.0.0.1";
+      devices =
+        map (i: "${dasDiskById i};sat") (builtins.genList (x: x) 5)
+        ++ [ systemSsdById ];
+      extraFlags = [ "--smartctl.powermode-check=never" ];
+    };
+    # UPS battery, load, runtime and status from upsd.
+    nut = {
+      enable = true;
+      listenAddress = "127.0.0.1";
+      # The exporter's default list misses runtime and power. This UPS does not
+      # report input voltage.
+      nutVariables = [
+        "battery.charge"
+        "battery.charge.low"
+        "battery.runtime"
+        "ups.load"
+        "ups.realpower"
+        "ups.power.nominal"
+        "output.voltage"
+        "ups.status"
+      ];
+    };
+    # ZFS pool health, capacity, fragmentation and dataset usage.
+    zfs = {
+      enable = true;
+      listenAddress = "127.0.0.1";
+    };
+  };
+
   services.observabilityStack = {
     enable = true;
     homeAssistant.enable = true;
+    extraScrapes = {
+      smartctl.address = "127.0.0.1:${toString config.services.prometheus.exporters.smartctl.port}";
+      nut = {
+        address = "127.0.0.1:${toString config.services.prometheus.exporters.nut.port}";
+        metricsPath = "/ups_metrics";
+        interval = "30s";
+      };
+      zfs.address = "127.0.0.1:${toString config.services.prometheus.exporters.zfs.port}";
+    };
+    connectivityProbes = {
+      enable = true;
+      # The system resolver (Tailscale MagicDNS), and the name ntfy alerts need.
+      dnsServer = "100.100.100.100:53";
+      dnsQueryName = "ntfy.sh";
+    };
     extraDashboardPaths = [
+      (import ./dashboards/server-health.nix { inherit pkgs; })
       ./docker/infra/grafana/dashboards/home-assistant-prometheus.json
       ./docker/infra/grafana/dashboards/pool-neopool.json
       ./docker/infra/grafana/dashboards/solax-inverter.json
@@ -250,8 +305,12 @@ in
     restartIfChanged = false;
     # The unit has no $HOME, so without this restic runs with no cache and
     # re-downloads the repository index from B2 every night.
-    environment.RESTIC_CACHE_DIR = "/var/cache/restic";
-    path = [ config.virtualisation.docker.package pkgs.bash pkgs.curl pkgs.sqlite pkgs.restic pkgs.gzip ];
+    environment = {
+      RESTIC_CACHE_DIR = "/var/cache/restic";
+      # Run results for Grafana (see write_metrics in backup.sh).
+      BACKUP_METRICS_FILE = "${config.services.observabilityStack.textfileDirectory}/backup.prom";
+    };
+    path = [ config.virtualisation.docker.package pkgs.bash pkgs.curl pkgs.sqlite pkgs.restic pkgs.gzip pkgs.jq ];
     script = ''
       export RESTIC_PASSWORD_FILE=${config.sops.secrets.restic_password.path}
       export B2_ACCOUNT_ID=$(cat ${config.sops.secrets.b2_key_id.path})
@@ -414,7 +473,7 @@ in
     enable = true;
     autodetect = false;
     devices = builtins.map (i: {
-      device = "/dev/disk/by-id/usb-ST18000N_T001-3NF101_2024051400025-0:${toString i}";
+      device = dasDiskById i;
       options =
         "-a " +                                 # Monitor everything.
         "-d sat " +                             # SAT layer.
@@ -426,7 +485,7 @@ in
     ++ [
       {
         # System SSD.
-        device = "/dev/disk/by-id/ata-NGFF_2280_512GB_SSD_20240904104281";
+        device = systemSsdById;
         options =
           "-a " +
           "-s (S/../../7/02|L/../0[1-7]/1/01) " +

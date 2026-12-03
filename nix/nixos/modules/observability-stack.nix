@@ -41,10 +41,16 @@ let
               | .query = (if (.query | type) == "object" then .query + {query: $q} else $q end)
             else . end );
 
+        # Alloy embeds the node exporter, so there is no exporter process to
+        # report on and these panels can never show data.
+        def dropexporterprocess:
+          map(select((.title // "") | test("^Exporter (Process|Processes|File Descriptor)") | not));
+
         del(.__inputs)
         | del(.__requires)
         | pin({type: "prometheus", uid: "prometheus"})
         | scopejob("label_values(node_uname_info{job=\"integrations/node_exporter\"}, job)")
+        | .panels |= (dropexporterprocess | map(if has("panels") then .panels |= dropexporterprocess else . end))
       '';
     })
     (fetchDashboard {
@@ -104,14 +110,127 @@ let
     panels = [
       {
         type = "text";
-        gridPos = { h = 5; w = 24; x = 0; y = 0; };
+        gridPos = { h = 3; w = 24; x = 0; y = 0; };
         options = {
           mode = "markdown";
           content = "# ${config.networking.hostName}\n\nLocal observability instance.";
         };
       }
+      {
+        type = "dashlist";
+        title = "Dashboards";
+        gridPos = { h = 14; w = 12; x = 0; y = 3; };
+        options = {
+          showSearch = true;
+          showStarred = false;
+          showRecentlyViewed = false;
+          showHeadings = false;
+          showFolderNames = true;
+          includeVars = false;
+          keepTime = false;
+          maxItems = 30;
+          query = "";
+          tags = [ ];
+        };
+      }
+      {
+        type = "dashlist";
+        title = "Recently viewed";
+        gridPos = { h = 14; w = 12; x = 12; y = 3; };
+        options = {
+          showSearch = false;
+          showStarred = true;
+          showRecentlyViewed = true;
+          showHeadings = true;
+          includeVars = false;
+          keepTime = false;
+          maxItems = 10;
+          query = "";
+          tags = [ ];
+        };
+      }
     ];
   });
+  extraScrapes = lib.concatStrings (lib.mapAttrsToList (name: scrape: ''
+    prometheus.scrape "${name}" {
+      targets = [
+        {
+          "__address__" = "${scrape.address}",
+          "instance"    = constants.hostname,
+          "host"        = constants.hostname,
+        },
+      ]
+      job_name        = "integrations/${name}"
+      metrics_path    = "${scrape.metricsPath}"
+      scrape_interval = "${scrape.interval}"
+      forward_to      = [otelcol.receiver.prometheus.local.receiver]
+    }
+  '') cfg.extraScrapes);
+  probes = cfg.connectivityProbes;
+  blackboxConfig = builtins.toJSON {
+    modules = {
+      tcp_connect = {
+        prober = "tcp";
+        timeout = "5s";
+        tcp.preferred_ip_protocol = "ip4";
+      };
+      dns_lookup = {
+        prober = "dns";
+        timeout = "5s";
+        dns = {
+          query_name = probes.dnsQueryName;
+          query_type = "A";
+          preferred_ip_protocol = "ip4";
+          transport_protocol = "udp";
+        };
+      };
+    };
+  };
+  connectivityProbes = lib.optionalString probes.enable ''
+    prometheus.exporter.blackbox "connectivity" {
+      config = ${builtins.toJSON blackboxConfig}
+      targets = [
+        ${lib.concatStrings (lib.mapAttrsToList (name: address: ''
+          {"name" = "${name}", "address" = "${address}", "module" = "tcp_connect"},
+        '') probes.tcpTargets)}
+        ${lib.optionalString (probes.dnsServer != null) ''
+          {"name" = "dns", "address" = "${probes.dnsServer}", "module" = "dns_lookup"},
+        ''}
+      ]
+    }
+
+    discovery.relabel "connectivity" {
+      targets = prometheus.exporter.blackbox.connectivity.targets
+
+      // Keep which probe this is before job is overwritten.
+      rule {
+        source_labels = ["job"]
+        regex         = "integrations/blackbox/(.+)"
+        target_label  = "probe"
+      }
+
+      rule {
+        source_labels = ["__param_target"]
+        target_label  = "target"
+      }
+
+      rule {
+        target_label = "job"
+        replacement  = "integrations/blackbox"
+      }
+
+      rule {
+        target_label = "instance"
+        replacement  = constants.hostname
+      }
+    }
+
+    prometheus.scrape "connectivity" {
+      targets         = discovery.relabel.connectivity.output
+      scrape_interval = "60s"
+      forward_to      = [otelcol.receiver.prometheus.local.receiver]
+    }
+  '';
   homeAssistantScrape = lib.optionalString cfg.homeAssistant.enable ''
     prometheus.scrape "home_assistant" {
       targets = [
@@ -151,6 +270,72 @@ in
       type = lib.types.port;
       default = 13100;
       description = "Loopback host port for otel-lgtm's Loki push endpoint.";
+    };
+
+    prometheusRetention = {
+      time = lib.mkOption {
+        type = lib.types.str;
+        default = "365d";
+        description = "How long Prometheus keeps metrics (upstream default is 15d).";
+      };
+      size = lib.mkOption {
+        type = lib.types.str;
+        default = "20GB";
+        description = "Prometheus drops the oldest data once its storage passes this size.";
+      };
+    };
+
+    textfileDirectory = lib.mkOption {
+      type = lib.types.str;
+      default = "/var/lib/alloy-textfile";
+      description = ''
+        Directory of *.prom files exported through the node exporter's textfile
+        collector. Scripts write metrics here (write to a temp file, then rename).
+      '';
+    };
+
+    extraScrapes = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.submodule {
+        options = {
+          address = lib.mkOption {
+            type = lib.types.str;
+            description = "host:port to scrape.";
+          };
+          metricsPath = lib.mkOption {
+            type = lib.types.str;
+            default = "/metrics";
+          };
+          interval = lib.mkOption {
+            type = lib.types.str;
+            default = "60s";
+          };
+        };
+      });
+      default = { };
+      description = "Extra Prometheus exporters to scrape. The job label is integrations/<name>.";
+    };
+
+    connectivityProbes = {
+      enable = lib.mkEnableOption "blackbox probes of internet connectivity and DNS";
+      tcpTargets = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = {
+          cloudflare = "1.1.1.1:443";
+          quad9 = "9.9.9.9:443";
+        };
+        description = "TCP connect probes, name -> host:port.";
+      };
+      dnsServer = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "192.168.1.1:53";
+        description = "Resolver to probe with a DNS lookup. null disables the DNS probe.";
+      };
+      dnsQueryName = lib.mkOption {
+        type = lib.types.str;
+        default = "cloudflare.com";
+        description = "Name the DNS probe resolves.";
+      };
     };
 
     extraDashboardPaths = lib.mkOption {
@@ -195,6 +380,10 @@ in
           GF_AUTH_ANONYMOUS_ORG_ROLE = "Admin";
           GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH = "/otel-lgtm/observability-home/home.json";
           GF_SECURITY_ALLOW_EMBEDDING = "true";
+          PROMETHEUS_EXTRA_ARGS = lib.concatStringsSep " " [
+            "--storage.tsdb.retention.time=${cfg.prometheusRetention.time}"
+            "--storage.tsdb.retention.size=${cfg.prometheusRetention.size}"
+          ];
         };
         ports = [
           "${toString cfg.grafanaPort}:3000"
@@ -236,7 +425,15 @@ in
     '';
 
     environment.etc."alloy/metrics.alloy".text = ''
-      prometheus.exporter.unix "host" { }
+      prometheus.exporter.unix "host" {
+        // systemd: unit states, so failed units show up in metrics.
+        // tcpstat: TCP connection states for Node Exporter Full's TCP panels.
+        enable_collectors = ["systemd", "tcpstat"]
+
+        textfile {
+          directory = "${cfg.textfileDirectory}"
+        }
+      }
 
       discovery.relabel "host_metrics" {
         targets = prometheus.exporter.unix.host.targets
@@ -326,7 +523,11 @@ in
       }
 
       ${homeAssistantScrape}
+      ${extraScrapes}
+      ${connectivityProbes}
     '';
+
+    systemd.tmpfiles.rules = [ "d ${cfg.textfileDirectory} 0755 root root -" ];
 
     environment.etc."alloy/logs.alloy".text = ''
       discovery.relabel "host_journal" {

@@ -19,6 +19,52 @@ NOW=$(date +%Y%m%d-%H%M%S)
 failures=()
 fail() { echo "  FAILED: $1"; failures+=("$1"); }
 
+# Run results as Prometheus metrics (node exporter textfile collector), written
+# on every exit, early aborts included. Timestamps of the last success and last
+# saved snapshot carry over from the previous file when this run has none.
+METRICS_FILE="${BACKUP_METRICS_FILE:-}"
+run_start=$(date +%s)
+snapshot_saved=0
+data_added=0
+bytes_processed=0
+write_metrics() {
+  local rc=$? now last_success last_snapshot
+  [ -n "$METRICS_FILE" ] || return 0
+  now=$(date +%s)
+  prev() { awk -v k="$1" '$1==k {print $2}' "$METRICS_FILE" 2>/dev/null || true; }
+  last_success=$(prev backup_last_success_timestamp_seconds)
+  last_snapshot=$(prev backup_last_snapshot_timestamp_seconds)
+  [ "$rc" -eq 0 ] && last_success=$now
+  [ "$snapshot_saved" -eq 1 ] && last_snapshot=$now
+  {
+    echo "# HELP backup_last_run_timestamp_seconds When the last backup run ended."
+    echo "# TYPE backup_last_run_timestamp_seconds gauge"
+    echo "backup_last_run_timestamp_seconds $now"
+    echo "# HELP backup_last_exit_code Exit code of the last run (0 = every step succeeded)."
+    echo "# TYPE backup_last_exit_code gauge"
+    echo "backup_last_exit_code $rc"
+    echo "# HELP backup_last_duration_seconds Duration of the last run."
+    echo "# TYPE backup_last_duration_seconds gauge"
+    echo "backup_last_duration_seconds $((now - run_start))"
+    echo "# HELP backup_last_failed_steps Steps that failed in the last run."
+    echo "# TYPE backup_last_failed_steps gauge"
+    echo "backup_last_failed_steps ${#failures[@]}"
+    echo "# HELP backup_last_success_timestamp_seconds When a run last finished with every step succeeding."
+    echo "# TYPE backup_last_success_timestamp_seconds gauge"
+    echo "backup_last_success_timestamp_seconds ${last_success:-0}"
+    echo "# HELP backup_last_snapshot_timestamp_seconds When a restic snapshot was last saved, even with failed steps."
+    echo "# TYPE backup_last_snapshot_timestamp_seconds gauge"
+    echo "backup_last_snapshot_timestamp_seconds ${last_snapshot:-0}"
+    echo "# HELP backup_last_data_added_bytes New data restic added to the repository in the last snapshot."
+    echo "# TYPE backup_last_data_added_bytes gauge"
+    echo "backup_last_data_added_bytes $data_added"
+    echo "# HELP backup_last_processed_bytes Bytes restic read for the last snapshot."
+    echo "# TYPE backup_last_processed_bytes gauge"
+    echo "backup_last_processed_bytes $bytes_processed"
+  } > "$METRICS_FILE.tmp" && mv "$METRICS_FILE.tmp" "$METRICS_FILE"
+}
+trap write_metrics EXIT
+
 # Consistent copy of a live SQLite DB (handles WAL; safe while the app runs).
 sqlite_backup() {
   local src="$1" dest="$2" name="$3"
@@ -169,6 +215,13 @@ echo "Running restic backup..."
 restic -r "$RESTIC_REPO" backup "$STAGING" \
   --tag "pinheiro" --tag "nightly" --verbose \
   --limit-upload 12000 --stuck-request-timeout 5m  # KiB/s, ~100 Mbit/s
+snapshot_saved=1
+# Size figures for the metrics. Not worth failing the run over.
+if summary=$(restic -r "$RESTIC_REPO" --no-lock snapshots --latest 1 --tag nightly --json \
+               | jq -ce '.[-1].summary'); then
+  data_added=$(jq -r '.data_added // 0' <<<"$summary")
+  bytes_processed=$(jq -r '.total_bytes_processed // 0' <<<"$summary")
+fi
 
 echo "[$(date +%Y%m%d-%H%M%S)] === Backup complete ==="
 echo "Staging size: $(du -sh $STAGING | cut -f1)"
